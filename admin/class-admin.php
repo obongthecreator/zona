@@ -371,7 +371,7 @@ class ZonaTech_Admin {
         $category = sanitize_text_field($_POST['category'] ?? '');
         $duration = sanitize_text_field($_POST['duration'] ?? 'monthly');
         
-        if (!$user_id || !$exam_type || !$category) {
+        if (!$user_id || !$exam_type) {
             wp_send_json_error(array('message' => 'Please fill in all required fields.'));
             return;
         }
@@ -382,16 +382,25 @@ class ZonaTech_Admin {
             return;
         }
         
-        $valid_exam_types = array('jamb', 'waec', 'neco');
+        $valid_exam_types = array('jamb', 'waec', 'neco', 'nin');
         if (!in_array($exam_type, $valid_exam_types)) {
             wp_send_json_error(array('message' => 'Invalid exam type.'));
             return;
         }
         
-        $valid_categories = array('science', 'arts', 'business', 'all');
-        if (!in_array($category, $valid_categories)) {
+        $valid_categories = array('science', 'arts', 'business', 'all', 'past_questions', 'scratch_cards', 'nin_service');
+        if (!empty($category) && !in_array($category, $valid_categories)) {
             wp_send_json_error(array('message' => 'Invalid category.'));
             return;
+        }
+        
+        // Default category if not provided
+        if (empty($category)) {
+            if ($exam_type === 'nin') {
+                $category = 'nin_service';
+            } else {
+                $category = 'all';
+            }
         }
         
         // Calculate expiration
@@ -409,7 +418,14 @@ class ZonaTech_Admin {
         }
         
         // Determine which categories to grant
-        $categories_to_grant = ($category === 'all') ? array('science', 'arts', 'business') : array($category);
+        $non_expandable = array('scratch_cards', 'nin_service', 'past_questions');
+        if ($category === 'all') {
+            $categories_to_grant = array('science', 'arts', 'business');
+        } elseif (in_array($category, $non_expandable)) {
+            $categories_to_grant = array($category);
+        } else {
+            $categories_to_grant = array($category);
+        }
         
         global $wpdb;
         $table_access = $wpdb->prefix . 'zonatech_user_access';

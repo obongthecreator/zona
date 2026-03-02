@@ -876,82 +876,131 @@ if (isset($_POST['upload_scratch_cards']) && wp_verify_nonce($_POST['upload_card
             $message_type = 'error';
         } else {
             $file = $_FILES['cards_csv_file']['tmp_name'];
-            $file_content = file_get_contents($file);
+            $file_name = isset($_FILES['cards_csv_file']['name']) ? $_FILES['cards_csv_file']['name'] : '';
+            $file_ext = strtolower(pathinfo($file_name, PATHINFO_EXTENSION));
             
-            if ($file_content === false) {
-                $message = 'Could not read the uploaded file.';
-                $message_type = 'error';
-            } else {
-                $table_cards = $wpdb->prefix . 'zonatech_scratch_cards';
-                $lines = explode("\n", $file_content);
-                $uploaded = 0;
-                $skipped = 0;
-                $is_first_line = true;
+            // Determine if this is a text-based file (CSV/TXT) or an image/PDF file
+            $text_extensions = array('csv', 'txt');
+            $file_extensions = array('jpg', 'jpeg', 'png', 'pdf');
+            
+            if (in_array($file_ext, $text_extensions)) {
+                // Process CSV/TXT text file (existing logic)
+                $file_content = file_get_contents($file);
                 
-                foreach ($lines as $line) {
-                    $line = trim($line);
-                    if (empty($line)) continue;
+                if ($file_content === false) {
+                    $message = 'Could not read the uploaded file.';
+                    $message_type = 'error';
+                } else {
+                    $table_cards = $wpdb->prefix . 'zonatech_scratch_cards';
+                    $lines = explode("\n", $file_content);
+                    $uploaded = 0;
+                    $skipped = 0;
+                    $is_first_line = true;
                     
-                    // Skip header row if it contains column names
-                    if ($is_first_line) {
-                        $is_first_line = false;
-                        $lower_line = strtolower($line);
-                        if (strpos($lower_line, 'pin') !== false || strpos($lower_line, 'serial') !== false || strpos($lower_line, 'card') !== false) {
+                    foreach ($lines as $line) {
+                        $line = trim($line);
+                        if (empty($line)) continue;
+                        
+                        // Skip header row if it contains column names
+                        if ($is_first_line) {
+                            $is_first_line = false;
+                            $lower_line = strtolower($line);
+                            if (strpos($lower_line, 'pin') !== false || strpos($lower_line, 'serial') !== false || strpos($lower_line, 'card') !== false) {
+                                continue;
+                            }
+                        }
+                        
+                        // Parse CSV line: expected format is PIN,Serial Number (or just PIN)
+                        $parts = str_getcsv($line);
+                        $pin = isset($parts[0]) ? sanitize_text_field(trim($parts[0])) : '';
+                        $serial = isset($parts[1]) ? sanitize_text_field(trim($parts[1])) : '';
+                        
+                        if (empty($pin)) {
+                            $skipped++;
                             continue;
                         }
+                        
+                        // Auto-generate serial number if not provided
+                        if (empty($serial)) {
+                            $serial = strtoupper($card_type) . '-SN-' . strtoupper(substr(md5(uniqid(mt_rand(), true)), 0, 8));
+                        }
+                        
+                        // Check for duplicate PIN
+                        $existing = $wpdb->get_var($wpdb->prepare(
+                            "SELECT id FROM $table_cards WHERE pin = %s",
+                            $pin
+                        ));
+                        
+                        if ($existing) {
+                            $skipped++;
+                            continue;
+                        }
+                        
+                        $result = $wpdb->insert($table_cards, array(
+                            'card_type' => $card_type,
+                            'serial_number' => $serial,
+                            'pin' => $pin,
+                            'status' => 'available',
+                            'created_at' => current_time('mysql')
+                        ));
+                        
+                        if ($result) $uploaded++;
+                        else $skipped++;
                     }
                     
-                    // Parse CSV line: expected format is PIN,Serial Number (or just PIN)
-                    $parts = str_getcsv($line);
-                    $pin = isset($parts[0]) ? sanitize_text_field(trim($parts[0])) : '';
-                    $serial = isset($parts[1]) ? sanitize_text_field(trim($parts[1])) : '';
-                    
-                    if (empty($pin)) {
-                        $skipped++;
-                        continue;
+                    if ($uploaded > 0) {
+                        $message = "$uploaded " . strtoupper($card_type) . " scratch cards uploaded successfully!";
+                        if ($skipped > 0) $message .= " ($skipped skipped - duplicate or invalid)";
+                        $message_type = 'success';
+                    } else {
+                        $message = 'No cards were uploaded. Please check the file format (PIN,Serial per line).';
+                        if ($skipped > 0) $message .= " $skipped rows were skipped (duplicate or invalid).";
+                        $message_type = 'error';
                     }
+                }
+            } elseif (in_array($file_ext, $file_extensions)) {
+                // Process image/PDF file - upload to WordPress media library and create card record
+                require_once(ABSPATH . 'wp-admin/includes/image.php');
+                require_once(ABSPATH . 'wp-admin/includes/file.php');
+                require_once(ABSPATH . 'wp-admin/includes/media.php');
+                
+                $attachment_id = media_handle_upload('cards_csv_file', 0);
+                
+                if (is_wp_error($attachment_id)) {
+                    $message = 'File upload failed: ' . $attachment_id->get_error_message();
+                    $message_type = 'error';
+                } else {
+                    $file_url = wp_get_attachment_url($attachment_id);
+                    $table_cards = $wpdb->prefix . 'zonatech_scratch_cards';
                     
-                    // Auto-generate serial number if not provided
-                    if (empty($serial)) {
-                        $serial = strtoupper($card_type) . '-SN-' . strtoupper(substr(md5(uniqid(mt_rand(), true)), 0, 8));
-                    }
-                    
-                    // Check for duplicate PIN
-                    $existing = $wpdb->get_var($wpdb->prepare(
-                        "SELECT id FROM $table_cards WHERE pin = %s",
-                        $pin
-                    ));
-                    
-                    if ($existing) {
-                        $skipped++;
-                        continue;
-                    }
+                    // Auto-generate PIN and serial for image/PDF card uploads
+                    $pin = strtoupper($card_type) . '-' . strtoupper(substr(md5(uniqid(mt_rand(), true)), 0, 12));
+                    $serial = strtoupper($card_type) . '-SN-' . strtoupper(substr(md5(uniqid(mt_rand(), true)), 0, 8));
                     
                     $result = $wpdb->insert($table_cards, array(
                         'card_type' => $card_type,
                         'serial_number' => $serial,
                         'pin' => $pin,
+                        'file_url' => esc_url_raw($file_url),
                         'status' => 'available',
                         'created_at' => current_time('mysql')
                     ));
                     
-                    if ($result) $uploaded++;
-                    else $skipped++;
+                    if ($result) {
+                        $message = strtoupper($card_type) . " scratch card uploaded successfully as " . strtoupper($file_ext) . " file!";
+                        $message_type = 'success';
+                    } else {
+                        $message = 'Failed to save scratch card record to database.';
+                        $message_type = 'error';
+                    }
                 }
-                
-                if ($uploaded > 0) {
-                    $message = "$uploaded " . strtoupper($card_type) . " scratch cards uploaded successfully!";
-                    if ($skipped > 0) $message .= " ($skipped skipped - duplicate or invalid)";
-                    $message_type = 'success';
-                } else {
-                    $message = 'No cards were uploaded. Please check the file format (PIN,Serial per line).';
-                    if ($skipped > 0) $message .= " $skipped rows were skipped (duplicate or invalid).";
-                    $message_type = 'error';
-                }
+            } else {
+                $message = 'Unsupported file type. Please upload CSV, TXT, JPG, PNG, or PDF files.';
+                $message_type = 'error';
             }
         }
     } else {
-        $message = 'Please select a CSV file to upload.';
+        $message = 'Please select a file to upload.';
         $message_type = 'error';
     }
 }
@@ -2106,6 +2155,7 @@ $current_user = wp_get_current_user();
                 
                 <li><a href="#" onclick="openModal('addQuestionModal'); return false;"><i class="fas fa-plus-circle"></i> Add Questions</a></li>
                 <li><a href="#" onclick="openModal('manageCardsModal'); return false;"><i class="fas fa-ticket-alt"></i> Manage Cards</a></li>
+                <li><a href="#" onclick="openModal('userAccessModal'); return false;"><i class="fas fa-user-shield"></i> User Access</a></li>
                 <li><a href="#" onclick="openModal('pricingModal'); return false;"><i class="fas fa-money-bill-wave"></i> Pricing</a></li>
                 <li><a href="#" onclick="openModal('settingsModal'); return false;"><i class="fas fa-cog"></i> Settings</a></li>
                 
@@ -3323,7 +3373,9 @@ $current_user = wp_get_current_user();
                 <div style="padding: 12px 15px; background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.3); border-radius: 8px; margin-bottom: 15px;">
                     <p style="font-size: 12px; color: rgba(255,255,255,0.8); margin: 0;">
                         <i class="fas fa-info-circle" style="color: #3b82f6;"></i> 
-                        Upload a CSV file with scratch card PINs. Format: <strong>PIN,Serial Number</strong> per line (serial is optional). The first row can be a header and will be auto-skipped. Duplicate PINs are automatically skipped.
+                        Upload scratch card data in multiple formats:<br>
+                        <strong>CSV/TXT:</strong> Text file with PIN,Serial Number per line (serial optional, header auto-skipped).<br>
+                        <strong>JPG/PNG/PDF:</strong> Image or PDF file of a scratch card. A unique PIN and serial number will be auto-generated.
                     </p>
                 </div>
                 <form method="POST" action="" enctype="multipart/form-data">
@@ -3340,8 +3392,8 @@ $current_user = wp_get_current_user();
                             </select>
                         </div>
                         <div class="admin-form-group">
-                            <label>CSV File *</label>
-                            <input type="file" name="cards_csv_file" accept=".csv,.txt" required style="padding: 8px;">
+                            <label>File (CSV, TXT, JPG, PNG, PDF) *</label>
+                            <input type="file" name="cards_csv_file" accept=".csv,.txt,.jpg,.jpeg,.png,.pdf" required style="padding: 8px;">
                         </div>
                     </div>
                     
@@ -3365,6 +3417,112 @@ $current_user = wp_get_current_user();
                 <?php else: ?>
                 <p style="text-align: center; color: rgba(255,255,255,0.5);">No scratch cards in stock</p>
                 <?php endif; ?>
+            </div>
+        </div>
+    </div>
+    
+    <!-- User Access Management Modal -->
+    <div class="admin-modal" id="userAccessModal">
+        <div class="admin-modal-content" style="max-width: 800px;">
+            <div class="admin-modal-header">
+                <h2><i class="fas fa-user-shield"></i> User Access Management</h2>
+                <button class="admin-modal-close" onclick="closeModal('userAccessModal')">&times;</button>
+            </div>
+            
+            <div style="padding: 12px 15px; background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 8px; margin-bottom: 20px;">
+                <p style="font-size: 13px; color: rgba(255,255,255,0.8); margin: 0;">
+                    <i class="fas fa-info-circle" style="color: #8b5cf6;"></i> 
+                    Search for a user, then grant or revoke access to past questions, scratch cards, and NIN services.
+                </p>
+            </div>
+            
+            <!-- Search User -->
+            <div style="margin-bottom: 20px;">
+                <h3 style="font-size: 16px; margin-bottom: 12px; color: rgba(255,255,255,0.8);"><i class="fas fa-search"></i> Search User</h3>
+                <div class="admin-form-group">
+                    <input type="text" id="ua-user-search" placeholder="Search by email, username, or name..." style="width: 100%;" autocomplete="off">
+                </div>
+                <div id="ua-search-results" style="display: none; max-height: 180px; overflow-y: auto; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; margin-top: 8px;"></div>
+                <div id="ua-selected-user" style="display: none; margin-top: 10px; padding: 12px; background: rgba(139, 92, 246, 0.15); border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 8px;">
+                    <div style="display: flex; align-items: center; justify-content: space-between;">
+                        <div>
+                            <strong id="ua-selected-name" style="color: #fff;"></strong>
+                            <span id="ua-selected-email" style="color: rgba(255,255,255,0.6); font-size: 12px; margin-left: 8px;"></span>
+                        </div>
+                        <button type="button" onclick="clearUserAccessSelection()" style="background: rgba(239, 68, 68, 0.2); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 12px;">
+                            <i class="fas fa-times"></i> Clear
+                        </button>
+                    </div>
+                    <input type="hidden" id="ua-selected-user-id" value="">
+                </div>
+            </div>
+            
+            <!-- Grant Access Form -->
+            <div style="margin-bottom: 25px; padding: 20px; background: rgba(16, 185, 129, 0.05); border: 1px solid rgba(16, 185, 129, 0.2); border-radius: 12px;">
+                <h3 style="font-size: 16px; margin-bottom: 15px; display: flex; align-items: center; gap: 10px; color: rgba(255,255,255,0.8);">
+                    <i class="fas fa-plus-circle" style="color: #10b981;"></i> Grant Access
+                </h3>
+                
+                <div class="admin-form-row">
+                    <div class="admin-form-group">
+                        <label>Access Type *</label>
+                        <select id="ua-access-type" onchange="toggleAccessTypeFields()">
+                            <option value="">Select Access Type</option>
+                            <option value="past_questions">Past Questions</option>
+                            <option value="scratch_cards">Scratch Cards</option>
+                            <option value="nin_service">NIN Service</option>
+                        </select>
+                    </div>
+                    <div class="admin-form-group" id="ua-exam-type-group">
+                        <label>Exam Type *</label>
+                        <select id="ua-exam-type">
+                            <option value="">Select Exam Type</option>
+                            <option value="jamb">JAMB</option>
+                            <option value="waec">WAEC</option>
+                            <option value="neco">NECO</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="admin-form-row">
+                    <div class="admin-form-group" id="ua-category-group">
+                        <label>Category</label>
+                        <select id="ua-category">
+                            <option value="">Select Category</option>
+                            <option value="all">All Categories (Science + Arts + Business)</option>
+                            <option value="science">Science</option>
+                            <option value="arts">Arts</option>
+                            <option value="business">Business/Commercial</option>
+                        </select>
+                    </div>
+                    <div class="admin-form-group">
+                        <label>Duration *</label>
+                        <select id="ua-duration">
+                            <option value="monthly">1 Month</option>
+                            <option value="sixmonth">6 Months</option>
+                            <option value="lifetime">Lifetime (Never Expires)</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <button type="button" id="ua-grant-btn" onclick="grantUserAccess()" class="admin-form-submit" style="background: linear-gradient(135deg, #10b981, #059669);">
+                    <i class="fas fa-check-circle"></i> Grant Access
+                </button>
+                
+                <div id="ua-grant-message" style="display: none; margin-top: 12px; padding: 10px 15px; border-radius: 8px; font-size: 13px;"></div>
+            </div>
+            
+            <!-- Current Access Records -->
+            <div>
+                <h3 style="font-size: 16px; margin-bottom: 15px; display: flex; align-items: center; gap: 10px; color: rgba(255,255,255,0.8);">
+                    <i class="fas fa-list" style="color: #8b5cf6;"></i> Current Access Records
+                    <button type="button" onclick="loadUserAccessRecords()" style="background: rgba(139, 92, 246, 0.2); color: #a78bfa; border: 1px solid rgba(139, 92, 246, 0.3); padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 11px; margin-left: auto;">
+                        <i class="fas fa-sync-alt"></i> Refresh
+                    </button>
+                </h3>
+                <div id="ua-access-records" style="max-height: 300px; overflow-y: auto;">
+                    <p style="text-align: center; color: rgba(255,255,255,0.5); padding: 20px;">Select a user above to view their access records.</p>
+                </div>
             </div>
         </div>
     </div>
@@ -4630,6 +4788,284 @@ $current_user = wp_get_current_user();
                 loadPricing();
             }
         };
+        
+        // ===== User Access Management =====
+        var uaSearchTimer = null;
+        var uaNonce = '<?php echo wp_create_nonce('zonatech_nonce'); ?>';
+        var uaAjaxUrl = '<?php echo admin_url('admin-ajax.php'); ?>';
+        
+        // User search
+        document.getElementById('ua-user-search').addEventListener('input', function() {
+            var query = this.value.trim();
+            clearTimeout(uaSearchTimer);
+            
+            if (query.length < 2) {
+                document.getElementById('ua-search-results').style.display = 'none';
+                document.getElementById('ua-search-results').innerHTML = '';
+                return;
+            }
+            
+            uaSearchTimer = setTimeout(function() {
+                jQuery.ajax({
+                    url: uaAjaxUrl,
+                    type: 'POST',
+                    data: {
+                        action: 'zonatech_search_users',
+                        nonce: uaNonce,
+                        search: query
+                    },
+                    success: function(response) {
+                        var resultsDiv = document.getElementById('ua-search-results');
+                        if (response.success && response.data.users.length > 0) {
+                            var html = '';
+                            response.data.users.forEach(function(user) {
+                                html += '<div onclick="selectUserForAccess(' + parseInt(user.id) + ', \'' + escapeHtmlAttr(user.display_name) + '\', \'' + escapeHtmlAttr(user.email) + '\')" style="padding: 10px 14px; cursor: pointer; border-bottom: 1px solid rgba(255,255,255,0.05); display: flex; justify-content: space-between; align-items: center; transition: background 0.2s;"';
+                                html += ' onmouseover="this.style.background=\'rgba(139,92,246,0.1)\'" onmouseout="this.style.background=\'transparent\'">';
+                                html += '<div><strong style="color: #fff;">' + escapeHtmlContent(user.display_name) + '</strong> <small style="color: rgba(255,255,255,0.4);">@' + escapeHtmlContent(user.username) + '</small></div>';
+                                html += '<div style="color: rgba(255,255,255,0.5); font-size: 12px;">' + escapeHtmlContent(user.email) + '</div>';
+                                html += '</div>';
+                            });
+                            resultsDiv.innerHTML = html;
+                            resultsDiv.style.display = 'block';
+                        } else {
+                            resultsDiv.innerHTML = '<div style="padding: 15px; color: rgba(255,255,255,0.5); text-align: center;">No users found.</div>';
+                            resultsDiv.style.display = 'block';
+                        }
+                    }
+                });
+            }, 300);
+        });
+        
+        function escapeHtmlContent(text) {
+            var div = document.createElement('div');
+            div.appendChild(document.createTextNode(text));
+            return div.innerHTML;
+        }
+        
+        function escapeHtmlAttr(text) {
+            return text.replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+        
+        function selectUserForAccess(userId, name, email) {
+            document.getElementById('ua-selected-user-id').value = userId;
+            document.getElementById('ua-selected-name').textContent = name;
+            document.getElementById('ua-selected-email').textContent = email;
+            document.getElementById('ua-selected-user').style.display = 'block';
+            document.getElementById('ua-user-search').value = '';
+            document.getElementById('ua-user-search').style.display = 'none';
+            document.getElementById('ua-search-results').style.display = 'none';
+            
+            // Load access records for this user
+            loadUserAccessRecords();
+        }
+        
+        function clearUserAccessSelection() {
+            document.getElementById('ua-selected-user-id').value = '';
+            document.getElementById('ua-selected-user').style.display = 'none';
+            document.getElementById('ua-user-search').style.display = '';
+            document.getElementById('ua-user-search').value = '';
+            document.getElementById('ua-user-search').focus();
+            document.getElementById('ua-access-records').innerHTML = '<p style="text-align: center; color: rgba(255,255,255,0.5); padding: 20px;">Select a user above to view their access records.</p>';
+        }
+        
+        function toggleAccessTypeFields() {
+            var accessType = document.getElementById('ua-access-type').value;
+            var examTypeGroup = document.getElementById('ua-exam-type-group');
+            var categoryGroup = document.getElementById('ua-category-group');
+            
+            if (accessType === 'past_questions') {
+                examTypeGroup.style.display = '';
+                categoryGroup.style.display = '';
+            } else if (accessType === 'scratch_cards') {
+                examTypeGroup.style.display = '';
+                categoryGroup.style.display = 'none';
+                document.getElementById('ua-category').value = '';
+            } else if (accessType === 'nin_service') {
+                examTypeGroup.style.display = 'none';
+                categoryGroup.style.display = 'none';
+                document.getElementById('ua-exam-type').value = '';
+                document.getElementById('ua-category').value = '';
+            } else {
+                examTypeGroup.style.display = '';
+                categoryGroup.style.display = '';
+            }
+        }
+        
+        function grantUserAccess() {
+            var userId = document.getElementById('ua-selected-user-id').value;
+            var accessType = document.getElementById('ua-access-type').value;
+            var examType = document.getElementById('ua-exam-type').value;
+            var category = document.getElementById('ua-category').value;
+            var duration = document.getElementById('ua-duration').value;
+            
+            if (!userId) {
+                showUaMessage('Please search and select a user first.', 'error');
+                return;
+            }
+            if (!accessType) {
+                showUaMessage('Please select an access type.', 'error');
+                return;
+            }
+            
+            // For past_questions, exam type and category are required
+            if (accessType === 'past_questions') {
+                if (!examType) {
+                    showUaMessage('Please select an exam type.', 'error');
+                    return;
+                }
+                if (!category) {
+                    showUaMessage('Please select a category.', 'error');
+                    return;
+                }
+            }
+            
+            // For scratch_cards, exam type is the card type
+            if (accessType === 'scratch_cards' && !examType) {
+                showUaMessage('Please select a card type (JAMB, WAEC, or NECO).', 'error');
+                return;
+            }
+            
+            // For nin_service, set exam_type to 'nin'
+            var grantExamType = accessType === 'nin_service' ? 'nin' : examType;
+            var grantCategory = category || accessType;
+            
+            var btn = document.getElementById('ua-grant-btn');
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Granting...';
+            
+            jQuery.ajax({
+                url: uaAjaxUrl,
+                type: 'POST',
+                data: {
+                    action: 'zonatech_grant_access',
+                    nonce: uaNonce,
+                    user_id: userId,
+                    exam_type: grantExamType,
+                    category: grantCategory,
+                    duration: duration
+                },
+                success: function(response) {
+                    if (response.success) {
+                        showUaMessage(response.data.message, 'success');
+                        loadUserAccessRecords();
+                        // Reset form
+                        document.getElementById('ua-access-type').value = '';
+                        document.getElementById('ua-exam-type').value = '';
+                        document.getElementById('ua-category').value = '';
+                        document.getElementById('ua-duration').value = 'monthly';
+                        toggleAccessTypeFields();
+                    } else {
+                        showUaMessage(response.data.message, 'error');
+                    }
+                },
+                error: function() {
+                    showUaMessage('Network error. Please try again.', 'error');
+                },
+                complete: function() {
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="fas fa-check-circle"></i> Grant Access';
+                }
+            });
+        }
+        
+        function loadUserAccessRecords() {
+            var userId = document.getElementById('ua-selected-user-id').value;
+            if (!userId) return;
+            
+            var container = document.getElementById('ua-access-records');
+            container.innerHTML = '<p style="text-align: center; padding: 15px;"><i class="fas fa-spinner fa-spin" style="color: #8b5cf6;"></i> Loading...</p>';
+            
+            jQuery.ajax({
+                url: uaAjaxUrl,
+                type: 'POST',
+                data: {
+                    action: 'zonatech_get_user_access',
+                    nonce: uaNonce,
+                    user_id: userId
+                },
+                success: function(response) {
+                    if (response.success) {
+                        var records = response.data.records;
+                        if (records.length === 0) {
+                            container.innerHTML = '<p style="text-align: center; color: rgba(255,255,255,0.5); padding: 20px;">No access records found for this user.</p>';
+                            return;
+                        }
+                        
+                        var html = '<table style="width: 100%; border-collapse: collapse; font-size: 13px;">';
+                        html += '<thead><tr style="border-bottom: 1px solid rgba(255,255,255,0.1);">';
+                        html += '<th style="padding: 8px; text-align: left; color: rgba(255,255,255,0.6);">Type</th>';
+                        html += '<th style="padding: 8px; text-align: left; color: rgba(255,255,255,0.6);">Category</th>';
+                        html += '<th style="padding: 8px; text-align: left; color: rgba(255,255,255,0.6);">Status</th>';
+                        html += '<th style="padding: 8px; text-align: left; color: rgba(255,255,255,0.6);">Expires</th>';
+                        html += '<th style="padding: 8px; text-align: right; color: rgba(255,255,255,0.6);">Action</th>';
+                        html += '</tr></thead><tbody>';
+                        
+                        records.forEach(function(record) {
+                            var statusColor = record.status === 'active' ? '#22c55e' : '#ef4444';
+                            var statusBg = record.status === 'active' ? 'rgba(34,197,94,0.2)' : 'rgba(239,68,68,0.2)';
+                            
+                            html += '<tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">';
+                            html += '<td style="padding: 8px; color: #fff;"><span style="background: rgba(139,92,246,0.3); padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;">' + escapeHtmlContent(record.exam_type) + '</span></td>';
+                            html += '<td style="padding: 8px; color: rgba(255,255,255,0.8);">' + escapeHtmlContent(record.category || record.subject || '—') + '</td>';
+                            html += '<td style="padding: 8px;"><span style="background: ' + statusBg + '; color: ' + statusColor + '; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;">' + record.status.toUpperCase() + '</span></td>';
+                            html += '<td style="padding: 8px; color: rgba(255,255,255,0.7); font-size: 12px;">' + escapeHtmlContent(record.expires_at) + '</td>';
+                            html += '<td style="padding: 8px; text-align: right;">';
+                            html += '<button onclick="revokeUserAccess(' + parseInt(record.id) + ')" style="background: rgba(239,68,68,0.2); color: #ef4444; border: 1px solid rgba(239,68,68,0.3); padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 11px;"><i class="fas fa-times"></i> Revoke</button>';
+                            html += '</td></tr>';
+                        });
+                        
+                        html += '</tbody></table>';
+                        container.innerHTML = html;
+                    } else {
+                        container.innerHTML = '<p style="text-align: center; color: rgba(239,68,68,0.8); padding: 15px;">' + (response.data.message || 'Failed to load records.') + '</p>';
+                    }
+                },
+                error: function() {
+                    container.innerHTML = '<p style="text-align: center; color: rgba(239,68,68,0.8); padding: 15px;">Network error. Please try again.</p>';
+                }
+            });
+        }
+        
+        function revokeUserAccess(accessId) {
+            if (!confirm('Are you sure you want to revoke this access? This cannot be undone.')) return;
+            
+            jQuery.ajax({
+                url: uaAjaxUrl,
+                type: 'POST',
+                data: {
+                    action: 'zonatech_revoke_access',
+                    nonce: uaNonce,
+                    access_id: accessId
+                },
+                success: function(response) {
+                    if (response.success) {
+                        showUaMessage('Access revoked successfully.', 'success');
+                        loadUserAccessRecords();
+                    } else {
+                        showUaMessage(response.data.message || 'Failed to revoke access.', 'error');
+                    }
+                },
+                error: function() {
+                    showUaMessage('Network error. Please try again.', 'error');
+                }
+            });
+        }
+        
+        function showUaMessage(message, type) {
+            var msgDiv = document.getElementById('ua-grant-message');
+            var bgColor = type === 'success' ? 'rgba(34,197,94,0.15)' : 'rgba(239,68,68,0.15)';
+            var borderColor = type === 'success' ? 'rgba(34,197,94,0.3)' : 'rgba(239,68,68,0.3)';
+            var textColor = type === 'success' ? '#22c55e' : '#ef4444';
+            var icon = type === 'success' ? 'fa-check-circle' : 'fa-exclamation-circle';
+            
+            msgDiv.innerHTML = '<i class="fas ' + icon + '"></i> ' + message;
+            msgDiv.style.background = bgColor;
+            msgDiv.style.border = '1px solid ' + borderColor;
+            msgDiv.style.color = textColor;
+            msgDiv.style.display = 'block';
+            
+            setTimeout(function() { msgDiv.style.display = 'none'; }, 5000);
+        }
     </script>
 </body>
 </html>

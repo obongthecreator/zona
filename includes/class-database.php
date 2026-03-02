@@ -139,6 +139,7 @@ class ZonaTech_Database {
             card_type varchar(20) NOT NULL,
             pin varchar(50) NOT NULL,
             serial_number varchar(50) NOT NULL,
+            file_url varchar(500) DEFAULT NULL,
             status varchar(20) DEFAULT 'available',
             user_id bigint(20),
             purchase_id bigint(20),
