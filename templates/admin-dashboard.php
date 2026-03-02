@@ -865,6 +865,136 @@ if (isset($_POST['generate_cards']) && wp_verify_nonce($_POST['cards_nonce'], 'z
     }
 }
 
+// Handle scratch card CSV upload
+if (isset($_POST['upload_scratch_cards']) && wp_verify_nonce($_POST['upload_cards_nonce'], 'zonatech_upload_scratch_cards')) {
+    if (!empty($_FILES['cards_csv_file']['tmp_name'])) {
+        $card_type = sanitize_text_field($_POST['upload_card_type']);
+        $valid_types = array('waec', 'neco', 'jamb');
+        
+        if (!in_array($card_type, $valid_types)) {
+            $message = 'Invalid card type selected.';
+            $message_type = 'error';
+        } else {
+            $file = $_FILES['cards_csv_file']['tmp_name'];
+            $file_content = file_get_contents($file);
+            
+            if ($file_content === false) {
+                $message = 'Could not read the uploaded file.';
+                $message_type = 'error';
+            } else {
+                $table_cards = $wpdb->prefix . 'zonatech_scratch_cards';
+                $lines = explode("\n", $file_content);
+                $uploaded = 0;
+                $skipped = 0;
+                $is_first_line = true;
+                
+                foreach ($lines as $line) {
+                    $line = trim($line);
+                    if (empty($line)) continue;
+                    
+                    // Skip header row if it contains column names
+                    if ($is_first_line) {
+                        $is_first_line = false;
+                        $lower_line = strtolower($line);
+                        if (strpos($lower_line, 'pin') !== false || strpos($lower_line, 'serial') !== false || strpos($lower_line, 'card') !== false) {
+                            continue;
+                        }
+                    }
+                    
+                    // Parse CSV line: expected format is PIN,Serial Number (or just PIN)
+                    $parts = str_getcsv($line);
+                    $pin = isset($parts[0]) ? sanitize_text_field(trim($parts[0])) : '';
+                    $serial = isset($parts[1]) ? sanitize_text_field(trim($parts[1])) : '';
+                    
+                    if (empty($pin)) {
+                        $skipped++;
+                        continue;
+                    }
+                    
+                    // Auto-generate serial number if not provided
+                    if (empty($serial)) {
+                        $serial = strtoupper($card_type) . '-SN-' . strtoupper(substr(md5(uniqid(mt_rand(), true)), 0, 8));
+                    }
+                    
+                    // Check for duplicate PIN
+                    $existing = $wpdb->get_var($wpdb->prepare(
+                        "SELECT id FROM $table_cards WHERE pin = %s",
+                        $pin
+                    ));
+                    
+                    if ($existing) {
+                        $skipped++;
+                        continue;
+                    }
+                    
+                    $result = $wpdb->insert($table_cards, array(
+                        'card_type' => $card_type,
+                        'serial_number' => $serial,
+                        'pin' => $pin,
+                        'status' => 'available',
+                        'created_at' => current_time('mysql')
+                    ));
+                    
+                    if ($result) $uploaded++;
+                    else $skipped++;
+                }
+                
+                if ($uploaded > 0) {
+                    $message = "$uploaded " . strtoupper($card_type) . " scratch cards uploaded successfully!";
+                    if ($skipped > 0) $message .= " ($skipped skipped - duplicate or invalid)";
+                    $message_type = 'success';
+                } else {
+                    $message = 'No cards were uploaded. Please check the file format (PIN,Serial per line).';
+                    if ($skipped > 0) $message .= " $skipped rows were skipped (duplicate or invalid).";
+                    $message_type = 'error';
+                }
+            }
+        }
+    } else {
+        $message = 'Please select a CSV file to upload.';
+        $message_type = 'error';
+    }
+}
+
+// Handle site branding update
+if (isset($_POST['save_branding_settings']) && wp_verify_nonce($_POST['branding_nonce'], 'zonatech_save_branding')) {
+    $site_name = sanitize_text_field($_POST['zonatech_site_name'] ?? '');
+    if (!empty($site_name)) {
+        update_option('zonatech_site_name', $site_name);
+    }
+    
+    // Handle logo upload
+    if (!empty($_FILES['zonatech_logo_file']['tmp_name'])) {
+        $allowed_types = array('image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml');
+        $file_type = wp_check_filetype($_FILES['zonatech_logo_file']['name']);
+        $mime = isset($_FILES['zonatech_logo_file']['type']) ? $_FILES['zonatech_logo_file']['type'] : '';
+        
+        if (in_array($mime, $allowed_types) || in_array('image/' . $file_type['ext'], $allowed_types)) {
+            require_once(ABSPATH . 'wp-admin/includes/image.php');
+            require_once(ABSPATH . 'wp-admin/includes/file.php');
+            require_once(ABSPATH . 'wp-admin/includes/media.php');
+            
+            $attachment_id = media_handle_upload('zonatech_logo_file', 0);
+            if (!is_wp_error($attachment_id)) {
+                update_option('zonatech_site_logo', esc_url_raw(wp_get_attachment_url($attachment_id)));
+                $message = 'Branding settings updated successfully!';
+                $message_type = 'success';
+            } else {
+                $message = 'Logo upload failed: ' . $attachment_id->get_error_message();
+                $message_type = 'error';
+            }
+        } else {
+            $message = 'Invalid file type. Please upload a PNG, JPG, GIF, WebP or SVG image.';
+            $message_type = 'error';
+        }
+    }
+    
+    if (empty($message)) {
+        $message = 'Branding settings updated successfully!';
+        $message_type = 'success';
+    }
+}
+
 // Handle Paystack settings update
 if (isset($_POST['save_paystack_settings']) && wp_verify_nonce($_POST['paystack_nonce'], 'zonatech_save_paystack')) {
     $public_key = sanitize_text_field($_POST['paystack_public_key']);
@@ -3187,6 +3317,40 @@ $current_user = wp_get_current_user();
                 </button>
             </form>
             
+            <!-- Upload Scratch Cards from CSV -->
+            <div style="margin-top: 25px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,0.1);">
+                <h3 style="font-size: 16px; margin-bottom: 15px; color: rgba(255,255,255,0.8);"><i class="fas fa-upload"></i> Upload Scratch Cards from File</h3>
+                <div style="padding: 12px 15px; background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.3); border-radius: 8px; margin-bottom: 15px;">
+                    <p style="font-size: 12px; color: rgba(255,255,255,0.8); margin: 0;">
+                        <i class="fas fa-info-circle" style="color: #3b82f6;"></i> 
+                        Upload a CSV file with scratch card PINs. Format: <strong>PIN,Serial Number</strong> per line (serial is optional). The first row can be a header and will be auto-skipped. Duplicate PINs are automatically skipped.
+                    </p>
+                </div>
+                <form method="POST" action="" enctype="multipart/form-data">
+                    <?php wp_nonce_field('zonatech_upload_scratch_cards', 'upload_cards_nonce'); ?>
+                    
+                    <div class="admin-form-row">
+                        <div class="admin-form-group">
+                            <label>Card Type *</label>
+                            <select name="upload_card_type" required>
+                                <option value="">Select Type</option>
+                                <option value="waec">WAEC Result Checker</option>
+                                <option value="neco">NECO Result Checker</option>
+                                <option value="jamb">JAMB Profile Code</option>
+                            </select>
+                        </div>
+                        <div class="admin-form-group">
+                            <label>CSV File *</label>
+                            <input type="file" name="cards_csv_file" accept=".csv,.txt" required style="padding: 8px;">
+                        </div>
+                    </div>
+                    
+                    <button type="submit" name="upload_scratch_cards" class="admin-form-submit" style="background: linear-gradient(135deg, #3b82f6, #2563eb);">
+                        <i class="fas fa-upload"></i> Upload Cards
+                    </button>
+                </form>
+            </div>
+            
             <div style="margin-top: 25px;">
                 <h3 style="font-size: 16px; margin-bottom: 15px; color: rgba(255,255,255,0.8);"><i class="fas fa-list"></i> Current Stock</h3>
                 <?php if (!empty($available_cards)): ?>
@@ -3211,6 +3375,46 @@ $current_user = wp_get_current_user();
             <div class="admin-modal-header">
                 <h2><i class="fas fa-cog"></i> Settings</h2>
                 <button class="admin-modal-close" onclick="closeModal('settingsModal')">&times;</button>
+            </div>
+            
+            <!-- Site Branding Section -->
+            <div style="margin-bottom: 30px; padding: 20px; background: rgba(245, 158, 11, 0.05); border: 1px solid rgba(245, 158, 11, 0.2); border-radius: 12px;">
+                <h3 style="font-size: 18px; display: flex; align-items: center; gap: 10px; margin: 0 0 15px 0;">
+                    <i class="fas fa-palette" style="color: #f59e0b;"></i> Site Branding
+                </h3>
+                <div style="padding: 12px 15px; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 8px; margin-bottom: 15px;">
+                    <p style="font-size: 13px; color: rgba(255,255,255,0.8); margin: 0;">
+                        <i class="fas fa-info-circle" style="color: #f59e0b;"></i> 
+                        Customize your site name and logo. These will appear in the header, footer, and other areas of the site.
+                    </p>
+                </div>
+                
+                <form method="POST" action="" enctype="multipart/form-data">
+                    <?php wp_nonce_field('zonatech_save_branding', 'branding_nonce'); ?>
+                    
+                    <div class="admin-form-group" style="margin-bottom: 15px;">
+                        <label><i class="fas fa-heading"></i> Site Name</label>
+                        <input type="text" name="zonatech_site_name" value="<?php echo esc_attr(get_option('zonatech_site_name', 'ZonaTech NG')); ?>" placeholder="e.g., ZonaTech NG">
+                        <small style="color: rgba(255,255,255,0.5); font-size: 11px; display: block; margin-top: 5px;">The name displayed across the site</small>
+                    </div>
+                    
+                    <div class="admin-form-group" style="margin-bottom: 15px;">
+                        <label><i class="fas fa-image"></i> Site Logo</label>
+                        <?php $current_logo = get_option('zonatech_site_logo', ''); ?>
+                        <?php if (!empty($current_logo)): ?>
+                        <div style="margin-bottom: 10px; padding: 10px; background: rgba(0,0,0,0.2); border-radius: 8px; text-align: center;">
+                            <img src="<?php echo esc_url($current_logo); ?>" alt="Current Logo" style="max-height: 60px; max-width: 200px; border-radius: 4px;">
+                            <p style="font-size: 11px; color: rgba(255,255,255,0.5); margin: 5px 0 0 0;">Current logo</p>
+                        </div>
+                        <?php endif; ?>
+                        <input type="file" name="zonatech_logo_file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" style="padding: 8px;">
+                        <small style="color: rgba(255,255,255,0.5); font-size: 11px; display: block; margin-top: 5px;">Upload a new logo (PNG, JPG, GIF, WebP, or SVG). Leave empty to keep the current logo.</small>
+                    </div>
+                    
+                    <button type="submit" name="save_branding_settings" class="admin-form-submit" style="background: linear-gradient(135deg, #f59e0b, #d97706);">
+                        <i class="fas fa-save"></i> Save Branding
+                    </button>
+                </form>
             </div>
             
             <!-- Paystack API Keys Section -->

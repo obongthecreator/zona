@@ -4,6 +4,10 @@
  */
 
 if (!defined('ABSPATH')) exit;
+
+$zonatech_site_name = get_option('zonatech_site_name', 'ZonaTech NG');
+$zonatech_site_logo = get_option('zonatech_site_logo', '');
+$zonatech_logo_url = !empty($zonatech_site_logo) ? $zonatech_site_logo : ZONATECH_PLUGIN_URL . 'assets/images/logo.png';
 ?>
 
 <div class="zonatech-container">
@@ -13,7 +17,7 @@ if (!defined('ABSPATH')) exit;
             <div class="loading-spinner">
                 <i class="fas fa-graduation-cap"></i>
             </div>
-            <h2>ZonaTech NG</h2>
+            <h2><?php echo esc_html($zonatech_site_name); ?></h2>
             <p>Loading...</p>
         </div>
     </div>
@@ -22,7 +26,7 @@ if (!defined('ABSPATH')) exit;
     <div id="zonatech-welcome-overlay" class="welcome-overlay" style="display: none;">
         <div class="welcome-content">
             <i class="fas fa-graduation-cap welcome-icon"></i>
-            <h1>Welcome to ZonaTech NG</h1>
+            <h1>Welcome to <?php echo esc_html($zonatech_site_name); ?></h1>
             <p>Your Gateway to Academic Excellence</p>
         </div>
     </div>
@@ -31,8 +35,8 @@ if (!defined('ABSPATH')) exit;
         <!-- Header -->
         <div class="zonatech-header glass-effect">
             <a href="<?php echo site_url(); ?>" class="zonatech-logo">
-                <img src="<?php echo ZONATECH_PLUGIN_URL; ?>assets/images/logo.png" alt="ZonaTech NG" class="zonatech-logo-img">
-                <span>ZonaTech NG</span>
+                <img src="<?php echo esc_url($zonatech_logo_url); ?>" alt="<?php echo esc_attr($zonatech_site_name); ?>" class="zonatech-logo-img">
+                <span><?php echo esc_html($zonatech_site_name); ?></span>
             </a>
             <nav class="zonatech-nav">
                 <a href="#services"><i class="fas fa-concierge-bell"></i> Services</a>
@@ -63,8 +67,8 @@ if (!defined('ABSPATH')) exit;
         <nav class="mobile-nav" id="mobile-nav">
             <div class="mobile-nav-header">
                 <a href="<?php echo site_url(); ?>" class="zonatech-logo">
-                    <img src="<?php echo ZONATECH_PLUGIN_URL; ?>assets/images/logo.png" alt="ZonaTech NG" class="zonatech-logo-img">
-                    <span>ZonaTech NG</span>
+                    <img src="<?php echo esc_url($zonatech_logo_url); ?>" alt="<?php echo esc_attr($zonatech_site_name); ?>" class="zonatech-logo-img">
+                    <span><?php echo esc_html($zonatech_site_name); ?></span>
                 </a>
                 <button class="mobile-nav-close" id="mobile-nav-close">
                     <i class="fas fa-times"></i>
@@ -147,7 +151,6 @@ if (!defined('ABSPATH')) exit;
                     </div>
                     <h3 class="service-card-title">Past Questions</h3>
                     <p class="service-card-desc">Access JAMB, WAEC, and NECO past questions with detailed answers from combined years.</p>
-                    <p class="service-card-price">₦<?php echo number_format(ZONATECH_SUBJECT_PRICE); ?>/subject</p>
                     <a href="<?php echo site_url('/zonatech-past-questions/'); ?>" class="btn btn-primary">
                         <i class="fas fa-arrow-right"></i> View Questions
                     </a>
@@ -160,7 +163,6 @@ if (!defined('ABSPATH')) exit;
                     </div>
                     <h3 class="service-card-title">Scratch Cards</h3>
                     <p class="service-card-desc">Purchase WAEC, NECO, and JAMB scratch cards & PINs instantly.</p>
-                    <p class="service-card-price">₦<?php echo number_format(ZONATECH_SCRATCH_CARD_PRICE); ?></p>
                     <a href="<?php echo site_url('/zonatech-scratch-cards/'); ?>" class="btn btn-primary">
                         <i class="fas fa-arrow-right"></i> Buy Cards
                     </a>
@@ -173,7 +175,6 @@ if (!defined('ABSPATH')) exit;
                     </div>
                     <h3 class="service-card-title">NIN Service</h3>
                     <p class="service-card-desc">Retrieve your NIN number and download your premium NIN slip.</p>
-                    <p class="service-card-price">₦<?php echo number_format(ZONATECH_NIN_SLIP_PRICE); ?></p>
                     <a href="<?php echo site_url('/zonatech-nin-service/'); ?>" class="btn btn-primary">
                         <i class="fas fa-arrow-right"></i> Get NIN Slip
                     </a>
@@ -205,7 +206,7 @@ if (!defined('ABSPATH')) exit;
         <!-- Features Section -->
         <section class="section">
             <div class="section-header">
-                <h2 class="text-white"><i class="fas fa-medal"></i> Why Choose ZonaTech NG?</h2>
+                <h2 class="text-white"><i class="fas fa-medal"></i> Why Choose <?php echo esc_html($zonatech_site_name); ?>?</h2>
             </div>
             
             <div class="cards-grid" style="grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));">
@@ -276,7 +277,7 @@ if (!defined('ABSPATH')) exit;
             <div class="glass-card glass-effect-purple text-center" style="padding: 3rem;">
                 <h2 class="text-white"><i class="fas fa-rocket"></i> Ready to Start Learning?</h2>
                 <p class="text-muted" style="max-width: 500px; margin: 0 auto 1.5rem;">
-                    Join thousands of students who are preparing for success with ZonaTech NG.
+                    Join thousands of students who are preparing for success with <?php echo esc_html($zonatech_site_name); ?>.
                 </p>
                 <a href="<?php echo site_url('/zonatech-register/'); ?>" class="btn btn-primary btn-lg glow">
                     <i class="fas fa-rocket"></i> Get Started Now
@@ -288,7 +289,7 @@ if (!defined('ABSPATH')) exit;
         <section id="feedback" class="section">
             <div class="section-header">
                 <h2 class="text-white"><i class="fas fa-comment-dots"></i> Share Your Feedback</h2>
-                <p class="text-muted">We value your opinion! Help us improve ZonaTech NG</p>
+                <p class="text-muted">We value your opinion! Help us improve <?php echo esc_html($zonatech_site_name); ?></p>
             </div>
             
             <div class="glass-card" style="max-width: 800px; margin: 0 auto;">
@@ -345,7 +346,7 @@ if (!defined('ABSPATH')) exit;
                     </div>
                     <div class="download-app-text">
                         <h2 class="text-white"><i class="fas fa-download"></i> Download Our App</h2>
-                        <p class="text-muted">Install the ZonaTech NG web app on your device for offline access to past questions and a better experience.</p>
+                        <p class="text-muted">Install the <?php echo esc_html($zonatech_site_name); ?> web app on your device for offline access to past questions and a better experience.</p>
                         <div class="download-app-features">
                             <div class="download-feature">
                                 <i class="fas fa-wifi-slash"></i>
@@ -372,7 +373,7 @@ if (!defined('ABSPATH')) exit;
                         </p>
                     </div>
                     <div class="download-app-image">
-                        <img src="<?php echo ZONATECH_PLUGIN_URL; ?>assets/images/icon-512.png" alt="ZonaTech NG App">
+                        <img src="<?php echo ZONATECH_PLUGIN_URL; ?>assets/images/icon-512.png" alt="<?php echo esc_attr($zonatech_site_name); ?> App">
                     </div>
                 </div>
             </div>
@@ -382,8 +383,8 @@ if (!defined('ABSPATH')) exit;
         <footer class="zonatech-footer">
             <div class="footer-content">
                 <a href="<?php echo site_url(); ?>" class="footer-logo">
-                    <img src="<?php echo ZONATECH_PLUGIN_URL; ?>assets/images/logo.png" alt="ZonaTech NG" class="footer-logo-img">
-                    <span>ZonaTech NG</span>
+                    <img src="<?php echo esc_url($zonatech_logo_url); ?>" alt="<?php echo esc_attr($zonatech_site_name); ?>" class="footer-logo-img">
+                    <span><?php echo esc_html($zonatech_site_name); ?></span>
                 </a>
                 <p class="footer-tagline">Your Gateway to Academic Excellence</p>
                 
@@ -412,7 +413,7 @@ if (!defined('ABSPATH')) exit;
                 </div>
                 
                 <p class="footer-copyright">
-                    © <?php echo date('Y'); ?> ZonaTech NG. All rights reserved.
+                    © <?php echo date('Y'); ?> <?php echo esc_html($zonatech_site_name); ?>. All rights reserved.
                 </p>
             </div>
         </footer>
