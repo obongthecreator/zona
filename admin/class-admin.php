@@ -418,10 +418,10 @@ class ZonaTech_Admin {
         }
         
         // Determine which categories to grant
-        $non_expandable = array('scratch_cards', 'nin_service', 'past_questions');
+        $single_category_types = array('scratch_cards', 'nin_service', 'past_questions');
         if ($category === 'all') {
             $categories_to_grant = array('science', 'arts', 'business');
-        } elseif (in_array($category, $non_expandable)) {
+        } elseif (in_array($category, $single_category_types)) {
             $categories_to_grant = array($category);
         } else {
             $categories_to_grant = array($category);
